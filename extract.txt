@@ -109,11 +109,16 @@ def attempt(page):
     time.sleep(15)
     log("Feedback: " + page.locator(f"#{Q}-feedback").inner_text())
 
-with sync_playwright() as p:
+def find_page(p):
     browser = p.chromium.connect_over_cdp("http://127.0.0.1:9222")
-    page = next(pg for pg in browser.contexts[0].pages if pg.locator(f"#hq-night-chart-server").count())
+    for pg in browser.contexts[0].pages:
+        if pg.locator("#hq-night-chart-server").count():
+            return pg
+    raise RuntimeError("GA6 tab not found - open GA6 in the bot's Chrome window")
 
+with sync_playwright() as p:
     if "--test" in sys.argv:
+        page = find_page(p)
         log("GA6 found")
         reply = ask('Reply with JSON: {"ok": true}')
         log(f"Gemini: {reply}")
@@ -121,9 +126,15 @@ with sync_playwright() as p:
         sys.exit()
 
     log("Watching...")
+    page = None
     tries = 0
     while True:
         try:
+            if page is not None and page.is_closed():
+                page = None
+            if page is None:
+                page = find_page(p)
+                log("Connected to GA6")
             if "Best score: 1" in page.locator(f"#{Q}-status").inner_text():
                 log("Full marks. Done.")
                 break
@@ -133,8 +144,10 @@ with sync_playwright() as p:
                     attempt(page)
             else:
                 tries = 0
-                page.evaluate(f"document.querySelector('#hq-night-chart-server').open = true")
-                page.locator(f"#hq-night-chart-server button", has_text="Refresh status").click()
+                page.evaluate("document.querySelector('#hq-night-chart-server').open = true")
+                page.locator("#hq-night-chart-server button", has_text="Refresh status").click(timeout=5000)
         except Exception as e:
             log(f"Error: {e}")
+            if "closed" in str(e) or "not found" in str(e):
+                page = None
         time.sleep(30)
